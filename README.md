@@ -138,7 +138,6 @@ In cases where the schedule defines a separate Grand Prix rotation for the weeke
 ## Running the application
 
 The application can be started through the `bot.py` module.
-No assumption is made as to the target environment, therefore no shell script or similar is provided.
 
 There are two different ways to run the bot:
 
@@ -175,6 +174,25 @@ python -m pengbot99.bot --profile queen
 ```
 
 In this mode, the bot only ever runs the given event profile schedule. Any EVENT_SCHEDULE_FILE is ignored and there is no daily check.
+
+## Running as a Linux service
+
+On a systemd-based Linux distribution, `scripts/install_service.sh` installs the bot as
+a service that starts automatically at boot. Complete the setup steps above first,
+including creating `.env` and the virtual environment.
+
+```bash
+# Per-user service (no sudo; enables lingering so it runs without a login)
+scripts/install_service.sh
+
+# System-wide service, running as the current account
+sudo scripts/install_service.sh --system
+```
+
+Use `--profile default` to run a fixed event profile (the default profile in this example), `--dry-run` to inspect the
+generated unit without installing it, and `--uninstall` to remove the service.
+The script uses `.venv/bin/python` from the repository root and runs `uv sync --locked`
+if the virtual environment does not exist yet.
 
 ## Event profiles
 
