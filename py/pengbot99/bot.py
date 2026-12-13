@@ -1,5 +1,6 @@
 # Python imports
 import argparse
+import asyncio
 from datetime import datetime, time, timedelta, timezone
 
 
@@ -149,9 +150,8 @@ async def create_schedule_messages():
     return msg_env
 
 
-async def configure_schedule_edit(interval=10):
-    """
-    interval: how many minutes between refreshes
+async def configure_schedule_edit():
+    """ Sets up the schedule messages and starts the refresh loop.
     """
     msg_env = utils.read_msg_struct()
     if not msg_env:
@@ -164,21 +164,14 @@ async def configure_schedule_edit(interval=10):
         for mp_type in ("miniprix", "classicprix"):
             await _edit_miniprix_message(mp_type)
 
-    # local time for the bot
-    now = datetime.now(timezone.utc)
-    # round minutes to the last interval occurence (e.g. tens)
-    minute = now.minute // interval * interval
-    # add interval minutes delta
-    delta = timedelta(minutes=interval)
-    kickoff_time = datetime(now.year, now.month, now.day, now.hour, minute, tzinfo=timezone.utc) + delta
-
-    @tasks.loop(time=kickoff_time.time(), count=1)
-    async def start_schedule_edit():
+    # py-cord's _prepare_time_index() floors "now" to the second. If the
+    # loop is started during the first second of a slot, it can treat that
+    # slot as already past and schedule the first run for tomorrow.
+    if not edit_schedule_message.is_running():
+        while datetime.now(timezone.utc).second not in range(1, 58):
+            await asyncio.sleep(0.2)
         utils.log("Starting the schedule editing loop!")
         edit_schedule_message.start()
-
-    utils.log("Schedule edit will start at {0}.".format(kickoff_time.strftime("%H:%M")))
-    start_schedule_edit.start()
 
 
 async def configure_auto_switch():
@@ -216,8 +209,7 @@ async def configure_auto_switch():
 async def on_ready():
     utils.log(f"{bot.user} is ready and online!")
     # configure schedule edit task
-    interval = int(env.get("REFRESH_INTERVAL"), 10)
-    await configure_schedule_edit(interval)
+    await configure_schedule_edit()
     # automatic profile switching at midnight UTC (auto mode only)
     if auto_switch:
         await configure_auto_switch()
@@ -631,7 +623,28 @@ async def _refresh_schedule_message():
     # Edit message in place
     await msg.edit('\n'.join(response))
 
-@tasks.loop(seconds=int(env.get("REFRESH_INTERVAL"), 10) * 60)
+def _refresh_times(interval):
+    """ Returns every UTC wall-clock boundary for an `interval` in minutes,
+        for use with @tasks.loop(time=...).
+
+        Intervals that do not divide 1440 leave a shorter gap at midnight
+        (for example, 7 minutes ends at 23:55 and resumes at 00:00).
+    """
+    if not 0 < interval <= 24 * 60:
+        raise ValueError(
+            "REFRESH_INTERVAL must be between 1 and 1440 minutes"
+        )
+    return [
+        time(hour=minute // 60, minute=minute % 60, tzinfo=timezone.utc)
+        for minute in range(0, 24 * 60, interval)
+    ]
+
+
+REFRESH_MINUTES = int(env.get("REFRESH_INTERVAL"), 10)
+_REFRESH_TIMES = _refresh_times(REFRESH_MINUTES)
+
+
+@tasks.loop(time=_REFRESH_TIMES)
 async def edit_schedule_message():
     await _refresh_schedule_message()
 
@@ -664,7 +677,7 @@ async def post_track_selection_message():
     return msg.id
 
 
-@tasks.loop(seconds=int(env.get("REFRESH_INTERVAL"), 10) * 60)
+@tasks.loop(time=_REFRESH_TIMES)
 async def edit_track_selection_message():
     channel = bot.get_channel(int(env["SCHEDULE_EDIT_CHANNEL"]))
     msg_id = int(env["TRACK_SELECTION_MSG_ID"])
